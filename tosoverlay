@@ -1,0 +1,348 @@
+const EVIDENCE: string[] = [
+  "EMF", // example placeholders — change these to your game’s evidence names
+  "Audio",
+  "Temps",
+  "Radiation",
+  "Ghost Writing",
+  "UV",
+];
+
+// --------- Replace with your actual ghost data for The Other Side ---------
+// Each ghost defines which evidence it can have. Strengths/weaknesses are optional text.
+const GHOST_DATA: GhostType[] = [
+  {
+    id: "Revenant",
+    name: "Revenant",
+    evidence: ["EMF", "Writing", "Radiation"],
+    speed: "Normal",
+    Holywater: "Normal",
+    Can: "Light candle, Turn off FLX pod",
+    Can not: "Blow Out Candle",
+  },
+  {
+    id: "Banshee",
+    name: "Banshee",
+    evidence: ["Audio", "Radiation", "EMF"],
+    speed: "Normal",
+    holywater: "Normal",
+    can: "blow out candles, turn off FLX pod",
+    can not: "light candle",
+  },
+  {
+    id: "demon",
+    name: "demon",
+    evidence: ["writing", "UV", "Radiation"],
+    speed: "Slow",
+    holy water: "stops ghost from hunting again for 2 minutes",
+   can: "blow out candle, light candle, turn off flx pod",
+    can not: "not applicable",
+  },
+  // Add all of your game’s ghost types here
+];
+
+// ---------------------- Types ----------------------
+type GhostType = {
+  id: string;
+  name: string;
+  evidence: string[]; // allowable evidence set for this ghost
+  speed?: string;
+  huntThreshold?: string;
+  strengths?: string;
+  weaknesses?: string;
+};
+
+type EvidenceState = Record<string, "yes" | "no" | "unknown">;
+
+// ---------------------- Utilities ----------------------
+const qs = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
+const MODE_OVERLAY = qs.get("mode") === "overlay";
+const themeParam = qs.get("theme") || "dark";
+const UI_SCALE = Number(qs.get("scale")) || 1;
+const TITLE = decodeURIComponent(qs.get("title") || "The Other Side – Journal");
+
+const STORAGE_KEY = "tos-journal-overlay-v1";
+
+function loadState(): EvidenceState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {} as EvidenceState;
+    const parsed = JSON.parse(raw);
+    return parsed.evidence || {};
+  } catch {
+    return {} as EvidenceState;
+  }
+}
+
+function saveState(evidence: EvidenceState) {
+  localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({ evidence })
+  );
+}
+
+function classNames(...xs: Array<string | false | null | undefined>) {
+  return xs.filter(Boolean).join(" ");
+}
+
+// ---------------------- Main Component ----------------------
+export default function Overlay() {
+  const [theme, setTheme] = useState(themeParam);
+  const [evidence, setEvidence] = useState<EvidenceState>(() => {
+    const initial = loadState();
+    // ensure all keys exist
+    const filled: EvidenceState = {} as EvidenceState;
+    for (const ev of EVIDENCE) filled[ev] = initial[ev] || "unknown";
+    return filled;
+  });
+  const [showConfig, setShowConfig] = useState(!MODE_OVERLAY);
+  const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [theme]);
+
+  useEffect(() => {
+    saveState(evidence);
+  }, [evidence]);
+
+  // Keyboard shortcuts: 1..9 cycles evidence states for quick toggling
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const idx = Number(e.key) - 1;
+      if (idx >= 0 && idx < EVIDENCE.length) {
+        const ev = EVIDENCE[idx];
+        cycleEvidence(ev);
+      }
+      if (e.key === "r" || e.key === "R") resetEvidence();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [evidence]);
+
+  const toggleConfig = () => setShowConfig((s) => !s);
+
+  const cycleEvidence = (ev: string) => {
+    setEvidence((prev) => {
+      const current = prev[ev] || "unknown";
+      const next = current === "unknown" ? "yes" : current === "yes" ? "no" : "unknown";
+      return { ...prev, [ev]: next };
+    });
+  };
+
+  const setEvidenceState = (ev: string, value: EvidenceState[string]) => {
+    setEvidence((p) => ({ ...p, [ev]: value }));
+  };
+
+  const resetEvidence = () => {
+    const reset: EvidenceState = {} as EvidenceState;
+    for (const ev of EVIDENCE) reset[ev] = "unknown";
+    setEvidence(reset);
+  };
+
+  // Filtering logic: include any ghost whose evidence set is compatible with current selections.
+  const filteredGhosts = useMemo(() => {
+    const yes = Object.entries(evidence).filter(([, v]) => v === "yes").map(([k]) => k);
+    const no = Object.entries(evidence).filter(([, v]) => v === "no").map(([k]) => k);
+
+    return GHOST_DATA.filter((g) => {
+      // must contain all "yes" evidence
+      for (const y of yes) if (!g.evidence.includes(y)) return false;
+      // must NOT contain any evidence marked "no"
+      for (const n of no) if (g.evidence.includes(n)) return false;
+      return true;
+    }).filter((g) => g.name.toLowerCase().includes(search.toLowerCase()));
+  }, [evidence, search]);
+
+  const scaleStyle: React.CSSProperties = {
+    transform: `scale(${UI_SCALE})`,
+    transformOrigin: "top left",
+    width: `${100 / UI_SCALE}%`,
+  };
+
+  return (
+    <div className={classNames("min-h-screen w-[1280px] text-base", theme === "dark" ? "bg-[#0b0b0e] text-gray-100" : "bg-stone-50 text-stone-900")} style={scaleStyle}>
+      {/* Header */}
+      <div className="flex items-center justify-between gap-4 px-5 py-3 border-b border-white/10">
+        <div className="flex items-center gap-3">
+          <Ghost className="h-6 w-6 opacity-80" />
+          <h1 className="text-xl font-semibold tracking-wide">{TITLE}</h1>
+          <span className="text-xs opacity-60 hidden sm:inline">Evidence Journal Overlay</span>
+        </div>
+        <div className="flex items-center gap-2">
+          {!MODE_OVERLAY && (
+            <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className="px-3 py-1.5 rounded-xl border border-white/10 hover:border-white/20">
+              {theme === "dark" ? "Light" : "Dark"}
+            </button>
+          )}
+          <button onClick={toggleConfig} className="px-3 py-1.5 rounded-xl border border-white/10 hover:border-white/20 flex items-center gap-2">
+            {showConfig ? <><EyeOff className="h-4 w-4" /> Hide UI</> : <><Eye className="h-4 w-4" /> Show UI</>}
+          </button>
+        </div>
+      </div>
+
+      {/* Main grid */}
+      <div className="grid grid-cols-12 gap-4 p-5">
+        {/* Evidence Column */}
+        <section className="col-span-4">
+          <Card>
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold">Evidence</h2>
+              <div className="flex items-center gap-2">
+                <button onClick={resetEvidence} className="text-xs inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-white/10 hover:border-white/20">
+                  <RotateCcw className="h-3.5 w-3.5" /> Reset (R)
+                </button>
+                {showConfig && (
+                  <div className="text-xs opacity-70 hidden md:block">Click or press 1..9 to cycle</div>
+                )}
+              </div>
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-2">
+              {EVIDENCE.map((ev, i) => (
+                <EvidenceRow
+                  key={ev}
+                  index={i}
+                  label={ev}
+                  value={evidence[ev]}
+                  onChange={(v) => setEvidenceState(ev, v)}
+                  showConfig={showConfig}
+                />
+              ))}
+            </div>
+          </Card>
+
+          {/* Tips / Legend */}
+          <Card className="mt-4">
+            <h3 className="font-semibold text-sm">Legend</h3>
+            <ul className="mt-2 text-sm space-y-1 opacity-80">
+              <li className="flex items-center gap-2"><StateDot state="yes" /> Must-have evidence</li>
+              <li className="flex items-center gap-2"><StateDot state="no" /> Excluded evidence</li>
+              <li className="flex items-center gap-2"><StateDot state="unknown" /> Unknown/untested</li>
+            </ul>
+          </Card>
+        </section>
+
+        {/* Ghosts Column */}
+        <section className="col-span-8">
+          <Card>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">Possible Ghosts</h2>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Filter className="h-4 w-4 absolute left-2 top-2 opacity-60 pointer-events-none" />
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search ghosts…"
+                    className="pl-8 pr-3 py-1.5 rounded-lg bg-transparent border border-white/10 focus:outline-none focus:border-white/20 text-sm"
+                  />
+                </div>
+                <span className="text-xs opacity-70">{filteredGhosts.length} / {GHOST_DATA.length}</span>
+              </div>
+            </div>
+
+            <div className="mt-3 grid md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filteredGhosts.map((g) => (
+                <GhostCard key={g.id} ghost={g} />
+              ))}
+            </div>
+          </Card>
+        </section>
+      </div>
+
+      {/* Footer / Config hint */}
+      <div className="px-5 pb-5 flex items-center justify-between opacity-70 text-xs">
+        <div>{MODE_OVERLAY ? "Overlay Mode" : "Editor Mode"} • Scale: {UI_SCALE} • Theme: {theme}</div>
+        {!MODE_OVERLAY && (
+          <div className="flex items-center gap-2"><Settings className="h-3.5 w-3.5" /> Use URL params to tweak: mode, theme, scale, title</div>
+        )}
+      </div>
+
+      {/* Inline styles / Tailwind shim for the canvas preview */}
+      <style>{`
+        /* Canvas uses Tailwind; when exported, ensure Tailwind is configured or convert to CSS classes. */
+        .card{ background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); }
+        .badge{ background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); }
+      `}</style>
+    </div>
+  );
+}
+
+// ---------------------- UI Bits ----------------------
+function Card({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <div className={classNames("card rounded-2xl p-4 shadow-[0_10px_30px_-15px_rgba(0,0,0,0.6)]", className)}>
+      {children}
+    </div>
+  );
+}
+
+function EvidenceRow({ index, label, value, onChange, showConfig }: {
+  index: number;
+  label: string;
+  value: EvidenceState[string];
+  onChange: (v: EvidenceState[string]) => void;
+  showConfig: boolean;
+}) {
+  const cycle = () => {
+    const next = value === "unknown" ? "yes" : value === "yes" ? "no" : "unknown";
+    onChange(next);
+  };
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2">
+        <div className="h-6 w-6 rounded-md flex items-center justify-center border border-white/15 cursor-pointer" onClick={cycle} title={`Press ${index+1} to toggle`}>
+          {value === "yes" && <Check className="h-4 w-4" />}
+          {value === "no" && <X className="h-4 w-4" />}
+        </div>
+        <span className="font-medium">{index+1}. {label}</span>
+      </div>
+      {showConfig && (
+        <div className="flex items-center gap-1 text-xs">
+          <button onClick={() => onChange("yes")} className={pillClass(value === "yes")}>Yes</button>
+          <button onClick={() => onChange("unknown")} className={pillClass(value === "unknown")}>Unknown</button>
+          <button onClick={() => onChange("no")} className={pillClass(value === "no")}>No</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function pillClass(active: boolean) {
+  return classNames(
+    "px-2 py-0.5 rounded-full border",
+    active ? "badge border-white/20" : "border-white/10 hover:border-white/20"
+  );
+}
+
+function StateDot({ state }: { state: EvidenceState[string] }) {
+  const bg = state === "yes" ? "bg-emerald-500" : state === "no" ? "bg-rose-500" : "bg-zinc-500";
+  return <span className={classNames("inline-block h-2.5 w-2.5 rounded-full", bg)} />;
+}
+
+function GhostCard({ ghost }: { ghost: GhostType }) {
+  return (
+    <div className="rounded-xl border border-white/10 hover:border-white/20 p-3">
+      <div className="flex items-center justify-between">
+        <h4 className="font-semibold tracking-wide">{ghost.name}</h4>
+        <div className="text-[10px] opacity-60">{ghost.id}</div>
+      </div>
+      <div className="mt-1 text-sm opacity-90 flex flex-wrap gap-1">
+        {ghost.evidence.map((e) => (
+          <span key={e} className="badge px-2 py-0.5 rounded-full text-xs">{e}</span>
+        ))}
+      </div>
+      {(ghost.speed || ghost.huntThreshold) && (
+        <div className="mt-2 grid grid-cols-2 gap-2 text-xs opacity-80">
+          {ghost.speed && <div><span className="opacity-70">Speed:</span> {ghost.speed}</div>}
+          {ghost.huntThreshold && <div><span className="opacity-70">Hunt:</span> {ghost.huntThreshold}</div>}
+        </div>
+      )}
+      {(ghost.strengths || ghost.weaknesses) && (
+        <div className="mt-2 text-xs space-y-1 opacity-80">
+          {ghost.strengths && <div><span className="opacity-70">Str:</span> {ghost.strengths}</div>}
+          {ghost.weaknesses && <div><span className="opacity-70">Weak:</span> {ghost.weaknesses}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
